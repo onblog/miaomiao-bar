@@ -28,8 +28,9 @@ mac:
   # dmg files never fight over the same volume name.
   target:
     - target: dmg
-  # Ad-hoc signing happens in the afterPack hook: electron-builder does not
-  # accept `identity: "-"` and would silently skip signing.
+  # Signing happens in the afterPack hook: stable self-signed identity when it
+  # is imported, ad-hoc otherwise. electron-builder does not accept
+  # `identity: "-"` and would silently skip signing.
   identity: null
   hardenedRuntime: false
   gatekeeperAssess: false

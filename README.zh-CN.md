@@ -48,7 +48,7 @@
 ## 安装
 
 到 **[bar.wordtk.com](https://bar.wordtk.com)** 下载 dmg（Apple Silicon 与 Intel 各一个），拖进
-`Applications` 打开即可。安装包是 ad-hoc 签名、没做公证，所以第一次打开需要在「系统设置 → 隐私与安全性」点「仍要打开」（macOS 14 及更早可右键图标 → 打开）。
+`Applications` 打开即可。安装包用的是一次性自签名身份（不是 Apple 开发者证书，也没有做公证），所以第一次打开需要在「系统设置 → 隐私与安全性」点「仍要打开」（macOS 14 及更早可右键图标 → 打开）。这个身份跨版本稳定，升级 App 后已授予的系统权限不会失效。
 
 文字动作开箱即用；图片上传需要先在「设置 → 存储」里加一个存储桶，官网的
 [图片上传一节](https://bar.wordtk.com/#bucket)写清了四个关键字段。
@@ -196,7 +196,7 @@ electron/settings.cjs
 src/                渲染层：面板结构、样式、双语文案、DOM 逻辑
 src/styles/         一套深色玻璃主题，不引 CSS 框架
 build/              图标母版（PNG）与生成的 icns
-scripts/            afterPack 钩子，负责 ad-hoc 签名
+scripts/            afterPack 钩子，优先用稳定身份签名
 tests/              动作的 node:test 测试
 ```
 
@@ -209,11 +209,15 @@ tests/              动作的 node:test 测试
 npm install
 npm run dev            # Vite + Electron，带热更新
 npm test               # 102 个单元测试，零依赖
+npm run sign:identity  # 每台构建机执行一次：创建并导入稳定签名身份
 npm run dist:arm64     # Apple Silicon 的 dmg，产物在 release/
-npm run dist:x64       # Intel 的 dmg（会先补齐 x64 原生模块）
+npm run dist:x64       # Intel 的 dmg
+npm run dist:release   # 两个架构一起打包；缺证书直接失败，不允许 ad-hoc
 ```
 
-应用已不再携带原生模块，两个架构都是纯 Electron 构建
+应用已不再携带原生模块，两个架构都是纯 Electron 构建。
+
+macOS 签名在 `after-pack` 里完成：优先用稳定的自签名身份，只有构建机没导入时才回退 ad-hoc。私钥放在仓库外 `~/.config/miaomiao-bar-signing/`，请自行备份——丢失等于换身份，用户要重新授权一轮。`npm run dist:release` 会带 `REQUIRE_STABLE_SIGNING=1`，缺证书时直接失败，不会悄悄发出 ad-hoc 包。
 
 在仓库根目录放一个 `.env`（已被 git 忽略）写入 `VITE_SITE_URL=https://你的域名`，`npm run dist`
 会把它打进包里；设置页的 **官网** 按钮、菜单栏的「官网」项、检查更新和匿名启动统计都读它。
@@ -245,7 +249,7 @@ npx electron tools/make-og.cjs                         # 1200×630 分享卡片
 ## 发布新版本
 
 ```bash
-npm run build && npm run dist     # 两个架构的 dmg 都进 release/
+npm run dist:release              # 两个架构的 dmg 都进 release/，强制稳定签名
 cd site && npm run release        # 上传 R2、重写清单、清理上一版
 ```
 

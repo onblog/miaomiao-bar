@@ -49,9 +49,11 @@
 ## Install
 
 Grab the dmg from **[bar.wordtk.com](https://bar.wordtk.com)** (Apple Silicon and Intel), drag the
-app into `Applications`, and launch it. The build is ad-hoc signed rather than notarised, so the
-first launch needs one extra step: after macOS blocks it, open **System Settings → Privacy & Security**
-and choose **Open Anyway** (macOS 14 and older: right-click → Open).
+app into `Applications`, and launch it. The build uses a one-time self-signed identity rather than
+an Apple Developer certificate and is not notarised, so the first launch needs one extra step:
+after macOS blocks it, open **System Settings → Privacy & Security** and choose **Open Anyway**
+(macOS 14 and older: right-click → Open). The identity stays the same across releases, so macOS
+permissions granted to the app survive updates.
 
 Nothing to configure for the text tools. For image uploads, add a bucket in Settings → Storage — the
 site's [image host section](https://bar.wordtk.com/#bucket) walks through the four fields that
@@ -231,7 +233,7 @@ electron/settings.cjs
 src/                Renderer: panel markup, styles, i18n, DOM logic
 src/styles/         One dark glass theme, no CSS framework
 build/              Icon masters (PNG) and the generated icns
-scripts/            afterPack hook that ad-hoc signs the bundle
+scripts/            afterPack hook that signs the bundle (stable identity first)
 tests/              node:test suites for the actions
 ```
 
@@ -244,11 +246,19 @@ The renderer never touches Node: everything goes through a narrow `contextBridge
 npm install
 npm run dev            # Vite + Electron with hot reload
 npm test               # 120 unit tests, no dependencies
+npm run sign:identity  # once per build machine: create/import the stable signing identity
 npm run dist:arm64     # dmg for Apple Silicon, output in release/
-npm run dist:x64       # dmg for Intel (fetches the x64 native addon first)
+npm run dist:x64       # dmg for Intel
+npm run dist:release   # both arches, fails instead of falling back to ad-hoc
 ```
 
 No native modules ship with the app any more, so both architectures are pure Electron builds.
+
+macOS builds are signed in `after-pack`: the stable self-signed identity is preferred, ad-hoc is
+only a fallback for machines without it. The private key lives outside the repository in
+`~/.config/miaomiao-bar-signing/`; back it up, because losing it means a new code identity and one
+more round of permission grants. `npm run dist:release` sets `REQUIRE_STABLE_SIGNING=1`, so a
+release build fails instead of shipping an ad-hoc identity.
 
 Put `VITE_SITE_URL=https://your-site.example` in a `.env` file at the repo root (it is
 git-ignored). `npm run dist` then bakes it into the bundle, which feeds the settings page's
@@ -284,7 +294,7 @@ why 16/32px use the head close-up.
 ## Releasing
 
 ```bash
-npm run build && npm run dist     # both architectures -> release/
+npm run dist:release              # both architectures -> release/, stable signature required
 cd site && npm run release        # upload to R2, rewrite the manifest, prune the old version
 ```
 
