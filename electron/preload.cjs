@@ -52,6 +52,18 @@ contextBridge.exposeInMainWorld('bar', {
   openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
   checkUpdate: () => ipcRenderer.invoke('update:check'),
 
+  /** Update download: assembled and verified by the main process into ~/Downloads. */
+  updateState: () => ipcRenderer.invoke('update:state'),
+  updateRetry: () => ipcRenderer.invoke('update:retry'),
+  updateCancel: () => ipcRenderer.invoke('update:cancel'),
+  updateInstall: () => ipcRenderer.invoke('update:install'),
+  updateShowFile: () => ipcRenderer.invoke('update:show-file'),
+  onUpdate: (handler) => {
+    const listener = (_event, payload) => handler(payload);
+    ipcRenderer.on('update:event', listener);
+    return () => ipcRenderer.removeListener('update:event', listener);
+  },
+
   onVisibility: (handler) => {
     ipcRenderer.on('panel:visibility', (_event, visible) => handler(visible));
   },

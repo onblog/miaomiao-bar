@@ -203,7 +203,9 @@ Three rules keep it honest:
   single anonymous launch signal (a random device id generated on this Mac, the UTC date and the
   coarse country/city Cloudflare derives) that feeds [the usage page](https://bar.wordtk.com/stats);
   turning **Anonymous usage** off in Settings stops it immediately. No content, no IP, no user agent,
-  no crash reporting, and the update check is a plain GET of the public release manifest.
+  no crash reporting, and the update check is a single GET of the public release manifest. When it
+  reports a newer version, the app downloads the dmg from the same origin in parallel ranges,
+  verifies its size and sha256, and saves it to Downloads — the browser is never opened.
   That GET uses a 15s timeout plus one retry: on slow dual-stack networks an AAAA record is often
   a blackhole — Chromium falls back to IPv4 via Happy Eyeballs while a stalled request looks like
   "the update check is broken". A failure now says why (no site configured / network unreachable /
@@ -306,8 +308,8 @@ Shipping to production is still `git push`: Cloudflare Workers Builds deploys th
 ## Status
 
 `1.14.1`: 21 actions across six groups, image upload to your own S3-compatible bucket, save to
-Downloads and open in Preview, local clipboard history, undo next to the action count, an update
-check, an anonymous usage page, and the bilingual panel. The app is called 喵喵剪贴板 (Miaomiao Bar)
+Downloads and open in Preview, local clipboard history, undo next to the action count, an in-app
+update download, an anonymous usage page, and the bilingual panel. The app is called 喵喵剪贴板 (Miaomiao Bar)
 and lives at **bar.wordtk.com**; dmgs for both architectures are served from Cloudflare R2.
 
 ## License

@@ -184,7 +184,7 @@
           <div class="setting__text">
             <span class="setting__label" data-i18n="settings.update">检查更新</span>
             <span class="setting__hint" id="update-hint" data-i18n="settings.updateHint">
-              每天自动检查一次，也可以现在就看
+              每天自动检查一次，发现新版本会自动下载
             </span>
           </div>
           <button class="link" id="check-update" type="button" data-i18n="settings.updateAction">
@@ -316,6 +316,28 @@
     </div>
 
     <div class="toast" id="toast" hidden></div>
+
+    <!-- Update card: mirrors the verified download running in the main process. Placed at
+         the bottom so it never hides the header actions; closing it only hides this view. -->
+    <aside class="update-card" id="update-card" hidden aria-live="polite">
+      <div class="update-card__head">
+        <span class="update-card__dot" aria-hidden="true"></span>
+        <span class="update-card__title" id="update-card-title"></span>
+      </div>
+      <p class="update-card__body" id="update-card-body"></p>
+      <div
+        class="update-card__progress"
+        id="update-card-progress"
+        role="progressbar"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+        hidden
+      >
+        <div class="update-card__fill" id="update-card-fill"></div>
+      </div>
+      <div class="update-card__actions" id="update-card-actions"></div>
+    </aside>
 
     <script type="module" src="./main.js"></script>
   </body>

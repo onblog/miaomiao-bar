@@ -16,6 +16,7 @@ const {
   net,
   Menu,
   dialog,
+  Notification,
   Tray,
   globalShortcut,
   ipcMain,
@@ -35,6 +36,7 @@ const { promisify } = require('node:util');
 
 const clipboardBridge = require('./clipboard.cjs');
 const actions = require('./actions/index.cjs');
+const { downloadInstaller } = require('./download.cjs');
 const { HistoryStore } = require('./history.cjs');
 const { SettingsStore } = require('./settings.cjs');
 const { ClipboardWatcher } = require('./watcher.cjs');
@@ -488,6 +490,268 @@ async function undoLast() {
   return { ok: true };
 }
 
+/* ---------- update ---------- */
+
+/** Numeric compare, so 1.10.0 beats 1.9.0; mirrors src/update.js (the renderer copy). */
+function parseVersion(value) {
+  return String(value ?? '')
+    .trim()
+    .replace(/^v/i, '')
+    .split('-')[0]
+    .split('.')
+    .map((part) => Number.parseInt(part, 10) || 0);
+}
+
+function isNewer(current, latest) {
+  const left = parseVersion(current);
+  const right = parseVersion(latest);
+  if (right.every((part) => part === 0)) return false;
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const a = left[index] ?? 0;
+    const b = right[index] ?? 0;
+    if (b > a) return true;
+    if (b < a) return false;
+  }
+  return false;
+}
+
+/**
+ * The dmg for this machine. The manifest now carries size + sha256 for each arch; without
+ * both the update card says "no installer" instead of falling back to the browser.
+ */
+function releaseFileFor(files, version) {
+  if (process.platform !== 'darwin') return null;
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const entry = files?.[arch];
+  const size = Number(entry?.size) || 0;
+  const sha256 = String(entry?.sha256 || '').toLowerCase();
+  if (!entry?.name || size <= 0 || !sha256) return null;
+  try {
+    const fallback = `/api/download?arch=${encodeURIComponent(arch)}&v=${encodeURIComponent(version)}`;
+    return {
+      arch,
+      name: String(entry.name),
+      size,
+      sha256,
+      url: new URL(entry.url || fallback, SITE_ORIGIN).toString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Update state machine: `idle` → nothing newer, `downloading` → the main process is
+ * assembling the dmg from parallel ranges, `ready` → it sits in Downloads and the digest
+ * matched, `failed` → download (not check) failed, `unsupported` → no installer for this
+ * machine. The panel only mirrors this; closing the panel never stops the download.
+ */
+const UPDATE_PROGRESS_INTERVAL_MS = 180;
+
+let updateFlow = {
+  status: 'idle',
+  current: '',
+  version: '',
+  file: null,
+  path: '',
+  size: 0,
+  received: 0,
+  error: '',
+};
+let updateController = null;
+let updateRunning = false;
+let updateProgressAt = 0;
+
+function updatePayload() {
+  const total = updateFlow.size || updateFlow.file?.size || 0;
+  return {
+    status: updateFlow.status,
+    current: updateFlow.current,
+    version: updateFlow.version,
+    size: total,
+    received: updateFlow.received,
+    percent: total ? Math.min(100, Math.floor((updateFlow.received / total) * 100)) : 0,
+    path: updateFlow.path,
+    error: updateFlow.error,
+    name: updateFlow.file?.name || '',
+  };
+}
+
+function broadcastUpdate(type) {
+  const payload = { type, ...updatePayload() };
+  if (panel && !panel.isDestroyed()) panel.webContents.send('update:event', payload);
+}
+
+function cancelUpdateDownload() {
+  updateController?.abort();
+  updateController = null;
+  if (updateFlow.status === 'downloading') {
+    updateFlow.status = 'idle';
+    updateFlow.received = 0;
+  }
+}
+
+/** Downloads folder, overridable for tests / a sandboxed check. */
+function downloadDir() {
+  return process.env.MIAOMIAO_BAR_DOWNLOAD_DIR || app.getPath('downloads');
+}
+
+/**
+ * Fetch the dmg in parallel ranges into the Downloads folder. The panel is usually hidden:
+ * progress keeps flowing to it, and the one-time "ready" notification is how a background
+ * app tells the user the installer is waiting.
+ */
+async function startUpdateDownload() {
+  if (updateRunning || quitting || updateFlow.status !== 'downloading' || !updateFlow.file) return;
+
+  updateRunning = true;
+  const target = updateFlow;
+  const controller = new AbortController();
+  updateController = controller;
+  updateProgressAt = 0;
+
+  const onProgress = (received, total) => {
+    target.received = received;
+    if (total) target.size = total;
+    const now = Date.now();
+    if (now - updateProgressAt < UPDATE_PROGRESS_INTERVAL_MS && received < total) return;
+    updateProgressAt = now;
+    broadcastUpdate('progress');
+  };
+
+  try {
+    const result = await downloadInstaller({
+      ...target.file,
+      dir: downloadDir(),
+      // net.fetch runs through Chromium, so the system proxy applies to the download too.
+      fetchImpl: (url, init) => net.fetch(url, init),
+      signal: controller.signal,
+      onProgress,
+    });
+    if (updateFlow !== target) return;
+    target.path = result.path;
+    target.size = result.bytes;
+    target.received = result.bytes;
+    target.status = 'ready';
+    broadcastUpdate('ready');
+    notifyUpdateReady();
+  } catch (error) {
+    if (updateFlow !== target) return;
+    if (controller.signal.aborted) {
+      target.received = 0;
+      broadcastUpdate('cancelled');
+      return;
+    }
+    target.status = 'failed';
+    target.error = error.message;
+    console.error('update download failed:', error);
+    broadcastUpdate('failed');
+  } finally {
+    if (updateController === controller) updateController = null;
+    updateRunning = false;
+  }
+}
+
+/** A menu-bar app has no window to pop; one system notification is the polite signal. */
+function notifyUpdateReady() {
+  try {
+    if (panel?.isVisible() || !Notification.isSupported()) return;
+    const note = new Notification({
+      title: `喵喵剪贴板 v${updateFlow.version} 已下载`,
+      body: '安装包已保存到「下载」文件夹，点击打开设置安装',
+    });
+    note.on('click', () => openSettings());
+    note.show();
+  } catch (error) {
+    console.error('update notification failed:', error);
+  }
+}
+
+/** Surface a check result: a newer version starts downloading immediately. */
+function publishUpdate(result) {
+  if (!result?.ok || !result.hasUpdate) return;
+
+  if (!result.file) {
+    cancelUpdateDownload();
+    updateFlow = {
+      status: 'unsupported',
+      current: result.current,
+      version: result.latest,
+      file: null,
+      path: '',
+      size: 0,
+      received: 0,
+      error: '',
+    };
+    broadcastUpdate('unsupported');
+    return;
+  }
+
+  // Same release already downloading or finished: only refresh the manifest entry, so a
+  // republished digest is picked up without discarding a verified file.
+  if (updateFlow.version === result.latest && ['downloading', 'ready'].includes(updateFlow.status)) {
+    updateFlow.file = result.file;
+    return;
+  }
+
+  if (updateFlow.status === 'downloading') cancelUpdateDownload();
+  updateFlow = {
+    status: 'downloading',
+    current: result.current,
+    version: result.latest,
+    file: result.file,
+    path: '',
+    size: result.file.size,
+    received: 0,
+    error: '',
+  };
+  broadcastUpdate('available');
+  void startUpdateDownload();
+}
+
+/** Ask the site for its release manifest; `reason` drives the panel's failure sentence. */
+async function checkLatestRelease() {
+  if (!SITE_ORIGIN) return { ok: false, error: 'no_site', reason: 'unconfigured' };
+
+  let response;
+  try {
+    response = await requestWithRetry(`${SITE_ORIGIN}/api/release`, {
+      cache: 'no-store',
+      headers: { 'cache-control': 'no-cache' },
+    });
+  } catch (error) {
+    console.error('update check failed:', networkCode(error));
+    return { ok: false, error: 'network', reason: 'offline', detail: networkCode(error) };
+  }
+
+  if (!response.ok) {
+    return { ok: false, error: `http_${response.status}`, reason: 'server', status: response.status };
+  }
+
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    return { ok: false, error: 'no_manifest', reason: 'server', status: response.status };
+  }
+
+  const latest = payload?.data?.version;
+  if (!payload?.ok || !latest) {
+    return { ok: false, error: 'no_manifest', reason: 'server', status: response.status };
+  }
+
+  const current = app.getVersion();
+  const hasUpdate = isNewer(current, latest);
+  return {
+    ok: true,
+    current,
+    latest,
+    hasUpdate,
+    file: hasUpdate ? releaseFileFor(payload.data.files, latest) : null,
+    releasedAt: payload.data.released_at ?? null,
+  };
+}
+
 function registerIpc() {
   ipcMain.handle('app:info', () => ({
     version: app.getVersion(),
@@ -610,44 +874,45 @@ function registerIpc() {
   });
 
   ipcMain.handle('update:check', async () => {
-    // `reason` is what the panel shows: no site address, unreachable network or a server error
-    // used to collapse into one "check failed" sentence.
-    if (!SITE_ORIGIN) return { ok: false, error: 'no_site', reason: 'unconfigured' };
+    const result = await checkLatestRelease();
+    if (result.ok) publishUpdate(result);
+    // A manual check is also the way back to the card after it was hidden.
+    if (updateFlow.status === 'ready') broadcastUpdate('ready');
+    else if (updateFlow.status === 'downloading') broadcastUpdate('progress');
+    return result;
+  });
 
-    let response;
-    try {
-      response = await requestWithRetry(`${SITE_ORIGIN}/api/release`, {
-        cache: 'no-store',
-        headers: { 'cache-control': 'no-cache' },
-      });
-    } catch (error) {
-      console.error('update check failed:', networkCode(error));
-      return { ok: false, error: 'network', reason: 'offline', detail: networkCode(error) };
+  ipcMain.handle('update:state', () => updatePayload());
+
+  ipcMain.handle('update:retry', () => {
+    if (updateFlow.status !== 'failed' || !updateFlow.file) return updatePayload();
+    updateFlow.status = 'downloading';
+    updateFlow.received = 0;
+    updateFlow.error = '';
+    broadcastUpdate('available');
+    void startUpdateDownload();
+    return updatePayload();
+  });
+
+  ipcMain.handle('update:cancel', () => {
+    cancelUpdateDownload();
+    broadcastUpdate('cancelled');
+    return updatePayload();
+  });
+
+  ipcMain.handle('update:install', async () => {
+    if (updateFlow.status !== 'ready' || !updateFlow.path) {
+      return { ok: false, error: 'not_ready' };
     }
+    const error = await shell.openPath(updateFlow.path);
+    if (error) return { ok: false, error };
+    return { ok: true, path: updateFlow.path };
+  });
 
-    if (!response.ok) {
-      return { ok: false, error: `http_${response.status}`, reason: 'server', status: response.status };
-    }
-
-    let payload;
-    try {
-      payload = await response.json();
-    } catch {
-      return { ok: false, error: 'no_manifest', reason: 'server', status: response.status };
-    }
-
-    const latest = payload?.data?.version;
-    if (!payload?.ok || !latest) {
-      return { ok: false, error: 'no_manifest', reason: 'server', status: response.status };
-    }
-
-    return {
-      ok: true,
-      current: app.getVersion(),
-      latest,
-      url: `${SITE_ORIGIN}/`,
-      releasedAt: payload.data.released_at ?? null,
-    };
+  ipcMain.handle('update:show-file', () => {
+    if (!updateFlow.path) return { ok: false };
+    shell.showItemInFolder(updateFlow.path);
+    return { ok: true };
   });
 
   ipcMain.handle('app:open-external', (_event, url) => {

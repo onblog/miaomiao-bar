@@ -1184,6 +1184,117 @@ select:focus-visible {
   z-index: 6;
 }
 
+/* ---------- update card ---------- */
+
+/* 贴底浮层：下载在后台跑，卡片只负责让状态可见；关闭它不会停掉下载。 */
+.update-card {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 46px;
+  padding: 11px 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--shadow-panel);
+  z-index: 7;
+}
+
+.update-card__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.update-card__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.update-card[data-state='ready'] .update-card__dot {
+  background: var(--mint);
+}
+
+.update-card[data-state='failed'] .update-card__dot,
+.update-card[data-state='unsupported'] .update-card__dot {
+  background: var(--coral);
+}
+
+.update-card__title {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.update-card__body {
+  margin: 5px 0 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.update-card__progress {
+  height: 4px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--line);
+}
+
+.update-card__fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 160ms ease;
+}
+
+.update-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.update-card__actions:empty {
+  display: none;
+}
+
+.update-card__action {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-btn);
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.update-card__action:hover {
+  background: var(--card-hover);
+  color: var(--ink);
+}
+
+.update-card__action--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.update-card__action--primary:hover {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  filter: brightness(0.94);
+}
+
 /* ---------- scrollbars ---------- */
 
 ::-webkit-scrollbar {

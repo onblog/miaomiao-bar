@@ -56,6 +56,12 @@ const nodes = {
   bDelete: document.getElementById('b-delete'),
   setMax: document.getElementById('set-max'),
   checkUpdate: document.getElementById('check-update'),
+  updateCard: document.getElementById('update-card'),
+  updateTitle: document.getElementById('update-card-title'),
+  updateBody: document.getElementById('update-card-body'),
+  updateProgress: document.getElementById('update-card-progress'),
+  updateFill: document.getElementById('update-card-fill'),
+  updateActions: document.getElementById('update-card-actions'),
   close: document.getElementById('close'),
   updateHint: document.getElementById('update-hint'),
   setLaunch: document.getElementById('set-launch'),
@@ -624,15 +630,9 @@ function renderHistoryList() {
   for (const item of state.historyItems) nodes.hlist.append(historyRow(item));
 }
 
-/* ---------- update check ---------- */
+/* ---------- update ---------- */
 
-const UPDATE_NOTICE_KEY = 'miaomiao-bar.update-notified';
 const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
-
-/** Remember which day we last showed a reminder, so it fires at most daily. */
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 function setUpdateHint(key, version) {
   if (!nodes.updateHint) return;
@@ -654,10 +654,158 @@ function setUpdateFailHint(result) {
 }
 
 /**
+ * The download itself lives in the main process, so this card is only a view of it:
+ * closing the panel never cancels the job, and reopening it repaints the live state.
+ */
+let lastUpdate = { status: 'idle' };
+let updateHidden = false;
+
+function formatMegabytes(bytes) {
+  const value = Number(bytes) || 0;
+  if (value <= 0) return '0 MB';
+  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function addUpdateAction(label, onClick, { primary = false } = {}) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `update-card__action${primary ? ' update-card__action--primary' : ''}`;
+  button.textContent = label;
+  button.addEventListener('click', onClick);
+  nodes.updateActions.append(button);
+}
+
+function paintUpdateCard() {
+  const info = lastUpdate || { status: 'idle' };
+  const status = info.status;
+
+  if (status === 'idle') {
+    nodes.updateCard.hidden = true;
+    nodes.updateActions.replaceChildren();
+    return;
+  }
+
+  nodes.updateCard.hidden = updateHidden;
+  nodes.updateCard.dataset.state = status;
+
+  const percent = Math.max(0, Math.min(100, Number(info.percent) || 0));
+  nodes.updateProgress.hidden = status !== 'downloading';
+  nodes.updateFill.style.width = `${percent}%`;
+  nodes.updateProgress.setAttribute('aria-valuenow', String(percent));
+
+  nodes.updateActions.replaceChildren();
+
+  if (status === 'downloading') {
+    nodes.updateTitle.textContent = t('update.downloadingTitle').replace('{version}', info.version);
+    nodes.updateBody.textContent = t('update.downloadingBody')
+      .replace('{percent}', String(percent))
+      .replace('{done}', formatMegabytes(info.received))
+      .replace('{total}', formatMegabytes(info.size));
+    setUpdateHint('settings.updateDownloading', info.version);
+    addUpdateAction(t('update.cancel'), () => {
+      window.bar.updateCancel().catch(() => null);
+    });
+    return;
+  }
+
+  if (status === 'ready') {
+    nodes.updateTitle.textContent = t('update.readyTitle').replace('{version}', info.version);
+    nodes.updateBody.textContent = t('update.readyBody').replace('{size}', formatMegabytes(info.size));
+    setUpdateHint('settings.updateReady', info.version);
+    addUpdateAction(t('update.later'), () => {
+      updateHidden = true;
+      paintUpdateCard();
+    });
+    addUpdateAction(t('update.showFile'), () => {
+      window.bar.updateShowFile().catch(() => null);
+    });
+    addUpdateAction(
+      t('update.installNow'),
+      async () => {
+        const result = await window.bar.updateInstall().catch(() => null);
+        if (result?.ok) {
+          showToast(t('update.installStarted'));
+          updateHidden = true;
+          paintUpdateCard();
+        } else {
+          showToast(t('update.installFailed'));
+        }
+      },
+      { primary: true },
+    );
+    return;
+  }
+
+  if (status === 'failed') {
+    nodes.updateTitle.textContent = t('update.failedTitle');
+    nodes.updateBody.textContent = t('update.failedBody').replace('{message}', info.error || '—');
+    nodes.updateHint.textContent = t('settings.updateFailed');
+    addUpdateAction(t('update.close'), () => {
+      updateHidden = true;
+      paintUpdateCard();
+    });
+    addUpdateAction(
+      t('update.retry'),
+      () => {
+        window.bar.updateRetry().catch(() => null);
+      },
+      { primary: true },
+    );
+    return;
+  }
+
+  // unsupported: no dmg for this machine, so the card explains instead of opening a browser.
+  nodes.updateTitle.textContent = t('update.unsupportedTitle').replace('{version}', info.version);
+  nodes.updateBody.textContent = t('update.unsupportedBody');
+  setUpdateHint('settings.updateNoInstaller', info.version);
+  addUpdateAction(t('update.close'), () => {
+    updateHidden = true;
+    paintUpdateCard();
+  });
+}
+
+function handleUpdateEvent(payload) {
+  if (!payload || typeof payload !== 'object') return;
+
+  if (payload.type === 'cancelled') {
+    lastUpdate = { status: 'idle' };
+    updateHidden = false;
+    paintUpdateCard();
+    setUpdateHint('settings.updateHint');
+    showToast(t('update.cancelledToast'));
+    return;
+  }
+
+  // A new phase reopens the card even after it was hidden; plain progress does not,
+  // otherwise × would be undone by the next progress tick.
+  if (['available', 'ready', 'failed', 'unsupported'].includes(payload.type)) updateHidden = false;
+
+  lastUpdate = payload;
+  paintUpdateCard();
+}
+
+function initUpdates() {
+  window.bar.onUpdate(handleUpdateEvent);
+  syncUpdateState();
+}
+
+/** Re-read the main process state (panel re-open, or the first paint after boot). */
+function syncUpdateState() {
+  window.bar
+    .updateState()
+    .then((info) => {
+      if (!info) return;
+      lastUpdate = info;
+      paintUpdateCard();
+    })
+    .catch(() => null);
+}
+
+/**
  * Ask the site for its release manifest.
  *
- * Auto checks are silent unless something new turns up; a manual check always
- * reports, even when the answer is "you are current".
+ * A newer version starts downloading in the main process; the card is painted by the
+ * `update:event` stream. A manual check always reports, even when it finds nothing.
  */
 async function checkForUpdates({ manual = false } = {}) {
   if (nodes.checkUpdate) nodes.checkUpdate.disabled = true;
@@ -671,13 +819,17 @@ async function checkForUpdates({ manual = false } = {}) {
     }
 
     const newer = isNewer(result.current, result.latest);
-    setUpdateHint(newer ? 'settings.updateNewer' : 'settings.updateLatest', newer ? result.latest : result.current);
-
-    if (newer && (manual || localStorage.getItem(UPDATE_NOTICE_KEY) !== today())) {
-      showToast(t('update.available').replace('{v}', result.latest));
-      localStorage.setItem(UPDATE_NOTICE_KEY, today());
+    if (!newer) {
+      setUpdateHint('settings.updateLatest', result.current);
+      return result;
+    }
+    if (!result.file) {
+      setUpdateHint('settings.updateNoInstaller', result.latest);
+      return result;
     }
 
+    // The download's own events paint the hint and the card; setting it here would
+    // overwrite "ready" whenever the check found a download that already finished.
     return result;
   } finally {
     if (nodes.checkUpdate) nodes.checkUpdate.disabled = false;
@@ -968,6 +1120,7 @@ function bindEvents() {
     if (state.view === 'history') renderHistoryList();
     if (state.view === 'settings') renderSettings();
     if (state.view === 'bucket') nodes.viewTitle.textContent = t('bucket.title');
+    paintUpdateCard();
   });
 
   nodes.undo.addEventListener('click', undo);
@@ -1083,7 +1236,8 @@ async function init() {
 
   bindEvents();
   applyTheme(storedTheme() ?? 'light');
-startUpdateChecks();
+  initUpdates();
+  startUpdateChecks();
   updateChrome();
   renderPreview(state.preview);
   renderHistoryStrip();
@@ -1095,6 +1249,9 @@ startUpdateChecks();
       stopPolling();
       return;
     }
+    // The main process keeps downloading while the panel is hidden; repaint the state
+    // so a job that finished in the background shows its install step.
+    syncUpdateState();
     if (state.view === 'main') {
       // Chromium focuses the first focusable element when a window appears; park
       // it on the view itself so the buttons never light up on open.
