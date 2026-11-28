@@ -62,6 +62,7 @@ const nodes = {
   updateProgress: document.getElementById('update-card-progress'),
   updateFill: document.getElementById('update-card-fill'),
   updateActions: document.getElementById('update-card-actions'),
+  quit: document.getElementById('quit'),
   close: document.getElementById('close'),
   updateHint: document.getElementById('update-hint'),
   setLaunch: document.getElementById('set-launch'),
@@ -1125,6 +1126,7 @@ function bindEvents() {
 
   nodes.undo.addEventListener('click', undo);
 
+  nodes.quit?.addEventListener('click', () => window.bar.quit());
   nodes.close?.addEventListener('click', () => window.bar.hide());
 
   nodes.checkUpdate?.addEventListener('click', () => {
