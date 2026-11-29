@@ -131,17 +131,6 @@ body {
   object-fit: contain;
 }
 
-.brand__version {
-  padding: 2px 7px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--card-hover);
-  color: var(--ink-soft);
-  font-size: 10px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
 .view-title {
   color: var(--ink);
   font-size: 14.5px;

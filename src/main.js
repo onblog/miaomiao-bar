@@ -17,7 +17,6 @@ const nodes = {
   back: document.getElementById('back'),
   brand: document.getElementById('brand'),
   viewTitle: document.getElementById('view-title'),
-  version: document.getElementById('version'),
   langToggle: document.getElementById('lang-toggle'),
   themeToggle: document.getElementById('theme-toggle'),
   settings: document.getElementById('settings'),
@@ -1216,7 +1215,6 @@ function stopPolling() {
 
 function updateChrome() {
   nodes.langToggle.textContent = nextLang() === 'en' ? 'EN' : '中';
-  nodes.version.textContent = state.version ? `v${state.version}` : '';
 }
 
 async function init() {
