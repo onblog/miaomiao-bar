@@ -7,7 +7,7 @@
 **macOS 上的剪贴板工作台：文字和图片，凡是进了剪贴板的东西，出来的都是能直接用的样子。**
 
 <a href="https://bar.wordtk.com"><img alt="下载" src="https://img.shields.io/badge/%E2%96%B6_%E4%B8%8B%E8%BD%BD-bar.wordtk.com-f2b544?style=for-the-badge"></a>
-<img alt="版本" src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.14.3-f2b544?style=for-the-badge">
+<img alt="版本" src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.14.4-f2b544?style=for-the-badge">
 
 <br/>
 
@@ -260,7 +260,7 @@ cd site && npm run release        # 上传 R2、重写清单、清理上一版
 
 ## 当前进度
 
-`1.14.3`：21 个动作、六个分组、图片上传到你自己的 S3 兼容存储桶、存到下载目录与「预览」、
+`1.14.4`：21 个动作、六个分组、图片上传到你自己的 S3 兼容存储桶、存到下载目录与「预览」、
 本地剪贴板历史（文字 + 图片）、动作旁的撤销按钮、应用内下载更新、顶栏一键退出、匿名使用数据页，以及双语面板。
 官网在 **https://bar.wordtk.com**，双架构 dmg 由 Cloudflare R2 分发。
 
